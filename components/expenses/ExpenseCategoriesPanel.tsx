@@ -39,29 +39,37 @@ function toInput(form: FormState): CategoryInput {
 export function ExpenseCategoriesPanel() {
   const toast = useToast();
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<ExpenseCategory | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setCategories(await listCategories(true));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load categories");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const [nonce, setNonce] = useState(0);
+  const [settled, setSettled] = useState<number | null>(null);
+  const loading = settled !== nonce;
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    listCategories(true)
+      .then((list) => {
+        if (!active) return;
+        setCategories(list);
+        setError(null);
+      })
+      .catch((cause) => {
+        if (!active) return;
+        setError(cause instanceof Error ? cause.message : "Could not load categories");
+      })
+      .finally(() => {
+        if (active) setSettled(nonce);
+      });
+    return () => {
+      active = false;
+    };
+  }, [nonce]);
+
+  const refresh = useCallback(() => setNonce((n) => n + 1), []);
 
   const { page, pageSize, total, totalPages, pageItems, setPage, setPageSize } = useClientPagination(categories, 10);
 
@@ -99,7 +107,7 @@ export function ExpenseCategoriesPanel() {
       }
       setOpen(false);
       setEditing(null);
-      await load();
+      refresh();
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not save the category");
     } finally {

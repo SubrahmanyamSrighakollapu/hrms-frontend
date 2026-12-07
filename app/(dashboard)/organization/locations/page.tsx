@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Dropdown, DropdownItem } from "@/components/ui/Dropdown";
-import { Field, Input, Select, Textarea } from "@/components/ui/Field";
+import { Field, Input, Select } from "@/components/ui/Field";
 import { Modal } from "@/components/ui/Modal";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Badge } from "@/components/ui/Badge";

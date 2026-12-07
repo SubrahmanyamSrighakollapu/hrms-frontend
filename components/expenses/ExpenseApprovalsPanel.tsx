@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
 import { Select } from "@/components/ui/Field";
@@ -16,37 +16,48 @@ export function ExpenseApprovalsPanel() {
   const toast = useToast();
   const [status, setStatus] = useState<ExpenseStatus | "">("SUBMITTED");
   const [claims, setClaims] = useState<ExpenseClaim[]>([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [selected, setSelected] = useState<ExpenseClaim | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await listClaims({
-        scope: status === "SUBMITTED" ? "approvals" : "all",
-        status: status || undefined,
-        page,
-        pageSize,
-      });
-      setClaims(result.claims);
-      setTotal(result.total);
-      setTotalPages(result.totalPages);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load the approval queue");
-    } finally {
-      setLoading(false);
-    }
-  }, [status, page, pageSize]);
+  const [nonce, setNonce] = useState(0);
+  const [settled, setSettled] = useState<string | null>(null);
+  const requestKey = useMemo(
+    () => `${status}|${page}|${pageSize}|${nonce}`,
+    [status, page, pageSize, nonce],
+  );
+  const loading = settled !== requestKey;
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    listClaims({
+      scope: status === "SUBMITTED" ? "approvals" : "all",
+      status: status || undefined,
+      page,
+      pageSize,
+    })
+      .then((result) => {
+        if (!active) return;
+        setClaims(result.claims);
+        setTotal(result.total);
+        setTotalPages(result.totalPages);
+        setError(null);
+      })
+      .catch((cause) => {
+        if (!active) return;
+        setError(cause instanceof Error ? cause.message : "Could not load the approval queue");
+      })
+      .finally(() => {
+        if (active) setSettled(requestKey);
+      });
+    return () => {
+      active = false;
+    };
+  }, [requestKey, status, page, pageSize]);
+
+  const refresh = useCallback(() => setNonce((n) => n + 1), []);
 
   const openDetail = async (claim: ExpenseClaim) => {
     setSelected(claim);
@@ -59,7 +70,7 @@ export function ExpenseApprovalsPanel() {
 
   const handleUpdated = (claim: ExpenseClaim) => {
     setSelected((current) => (current && current.id === claim.id ? claim : current));
-    void load();
+    refresh();
   };
 
   return (
@@ -182,7 +193,7 @@ export function ExpenseApprovalsPanel() {
         onUpdated={handleUpdated}
         onDeleted={() => {
           setSelected(null);
-          void load();
+          refresh();
         }}
         onEditRequest={() => undefined}
       />

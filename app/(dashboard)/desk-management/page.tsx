@@ -51,7 +51,6 @@ export default function DeskManagementPage() {
   const [date, setDate] = useState<string>(todayISO());
   const [desks, setDesks] = useState<Desk[]>([]);
   const [myBookings, setMyBookings] = useState<MyDeskBooking[]>([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -59,29 +58,38 @@ export default function DeskManagementPage() {
   const [editing, setEditing] = useState<Desk | null>(null);
   const [form, setForm] = useState<DeskInput>(EMPTY_FORM);
   const [deleting, setDeleting] = useState<Desk | null>(null);
-  const [bookingDesk, setBookingDesk] = useState<Desk | null>(null);
+  const [, setBookingDesk] = useState<Desk | null>(null);
   const [busyBooking, setBusyBooking] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [list, mine] = await Promise.all([
-        listDesks({ date }),
-        getMyBookings().catch(() => []),
-      ]);
-      setDesks(list);
-      setMyBookings(mine);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load desks");
-    } finally {
-      setLoading(false);
-    }
-  }, [date]);
+  const [nonce, setNonce] = useState(0);
+  const [settled, setSettled] = useState<string | null>(null);
+  const requestKey = useMemo(() => `${date}|${nonce}`, [date, nonce]);
+  const loading = settled !== requestKey;
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    Promise.all([
+      listDesks({ date }),
+      getMyBookings().catch(() => []),
+    ])
+      .then(([list, mine]) => {
+        if (!active) return;
+        setDesks(list);
+        setMyBookings(mine);
+        setError(null);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setError(e instanceof Error ? e.message : "Failed to load desks");
+      })
+      .finally(() => {
+        if (active) setSettled(requestKey);
+      });
+    return () => {
+      active = false;
+    };
+  }, [requestKey, date]);
+
+  const refresh = useCallback(() => setNonce((n) => n + 1), []);
 
   const availableCount = useMemo(
     () => desks.filter((d) => d.status === "ACTIVE" && !d.bookedBy).length,
@@ -121,7 +129,7 @@ export default function DeskManagementPage() {
         toast.success("Desk created");
       }
       setModalOpen(false);
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to save desk");
     } finally {
@@ -135,7 +143,7 @@ export default function DeskManagementPage() {
       await deleteDesk(deleting.id);
       toast.success("Desk deleted");
       setDeleting(null);
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to delete desk");
     }
@@ -146,7 +154,7 @@ export default function DeskManagementPage() {
     try {
       await bookDesk(desk.id, { date });
       toast.success(`Desk ${desk.code} booked for ${formatDate(date)}`);
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to book desk");
     } finally {
@@ -159,7 +167,7 @@ export default function DeskManagementPage() {
     try {
       await cancelBooking(booking.id);
       toast.success("Booking cancelled");
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to cancel booking");
     }
@@ -216,7 +224,6 @@ export default function DeskManagementPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
                   {desks.map((d) => {
                     const booked = !!d.bookedBy;
-                    const isMine = booked;
                     return (
                       <div
                         key={d.id}

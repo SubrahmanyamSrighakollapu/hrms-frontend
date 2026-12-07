@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageHeader, Tabs } from "@/components/ui/PageHeader";
 import { Modal } from "@/components/ui/Modal";
-import { Field, Input, Select, Textarea } from "@/components/ui/Field";
+import { Field, Input, Textarea } from "@/components/ui/Field";
 import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
 import { useToast } from "@/components/ui/Toast";
@@ -47,15 +47,6 @@ function formatDateTime(iso: string): string {
   });
 }
 
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
-
 export default function EventsPage() {
   const { can } = useAuth();
   const toast = useToast();
@@ -64,7 +55,6 @@ export default function EventsPage() {
   const [tab, setTab] = useState<"upcoming" | "all" | "mine">("upcoming");
   const [events, setEvents] = useState<Event[]>([]);
   const [myRsvpIds, setMyRsvpIds] = useState<Set<string>>(new Set());
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -73,29 +63,37 @@ export default function EventsPage() {
   const [form, setForm] = useState<EventInput>(EMPTY_FORM);
   const [deleting, setDeleting] = useState<Event | null>(null);
   const [busyRsvp, setBusyRsvp] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [list, mine] = await Promise.all([
-        listEvents(),
-        getMyRsvps().catch(() => []),
-      ]);
-      setEvents(list);
-      setMyRsvpIds(new Set(mine.map((r) => r.eventId)));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load events");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const [nonce, setNonce] = useState(0);
+  const [settled, setSettled] = useState<number | null>(null);
+  const loading = settled !== nonce;
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    Promise.all([
+      listEvents(),
+      getMyRsvps().catch(() => []),
+    ])
+      .then(([list, mine]) => {
+        if (!active) return;
+        setEvents(list);
+        setMyRsvpIds(new Set(mine.map((r) => r.eventId)));
+        setError(null);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setError(e instanceof Error ? e.message : "Failed to load events");
+      })
+      .finally(() => {
+        if (active) setSettled(nonce);
+      });
+    return () => {
+      active = false;
+    };
+  }, [nonce]);
 
-  const now = Date.now();
+  const refresh = useCallback(() => setNonce((n) => n + 1), []);
+
+  const [now] = useState(() => Date.now());
   const filtered = useMemo(() => {
     if (tab === "upcoming") {
       return events.filter((e) => new Date(e.date).getTime() >= now);
@@ -146,7 +144,7 @@ export default function EventsPage() {
         toast.success("Event created");
       }
       setModalOpen(false);
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to save event");
     } finally {
@@ -160,7 +158,7 @@ export default function EventsPage() {
       await deleteEvent(deleting.id);
       toast.success("Event deleted");
       setDeleting(null);
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to delete event");
     }
@@ -171,7 +169,7 @@ export default function EventsPage() {
     try {
       await rsvpToEvent(eventId, response);
       toast.success(`RSVP updated: ${response.toLowerCase().replace("_", " ")}`);
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to update RSVP");
     } finally {
@@ -309,7 +307,8 @@ function EventCard({
   onDelete: () => void;
 }) {
   const dateObj = new Date(event.date);
-  const isPast = dateObj.getTime() < Date.now();
+  const [now] = useState(() => Date.now());
+  const isPast = dateObj.getTime() < now;
 
   return (
     <div className="card p-4 flex flex-col gap-3">

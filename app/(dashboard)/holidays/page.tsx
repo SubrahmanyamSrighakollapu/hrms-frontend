@@ -64,7 +64,6 @@ export default function HolidaysPage() {
   const [team, setTeam] = useState<TeamAvails | null>(null);
   const [hasReports, setHasReports] = useState(false);
   const [settings, setSettings] = useState<{ optionalHolidayAllowance: number } | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -73,32 +72,41 @@ export default function HolidaysPage() {
   const [form, setForm] = useState<HolidayInput>(EMPTY_FORM);
   const [deleting, setDeleting] = useState<Holiday | null>(null);
   const [busyAvail, setBusyAvail] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [list, avails, teamData, s] = await Promise.all([
-        listHolidays({ year }),
-        getMyAvails(year).catch(() => null),
-        getTeamAvails(year).catch(() => null),
-        getHolidaySettings().catch(() => null),
-      ]);
-      setHolidays(list);
-      setMyAvails(avails);
-      setTeam(teamData);
-      setHasReports(!!teamData && teamData.reports.length > 0);
-      setSettings(s);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load holidays");
-    } finally {
-      setLoading(false);
-    }
-  }, [year]);
+  const [nonce, setNonce] = useState(0);
+  const [settled, setSettled] = useState<string | null>(null);
+  const requestKey = useMemo(() => `${year}|${nonce}`, [year, nonce]);
+  const loading = settled !== requestKey;
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    Promise.all([
+      listHolidays({ year }),
+      getMyAvails(year).catch(() => null),
+      getTeamAvails(year).catch(() => null),
+      getHolidaySettings().catch(() => null),
+    ])
+      .then(([list, avails, teamData, s]) => {
+        if (!active) return;
+        setHolidays(list);
+        setMyAvails(avails);
+        setTeam(teamData);
+        setHasReports(!!teamData && teamData.reports.length > 0);
+        setSettings(s);
+        setError(null);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setError(e instanceof Error ? e.message : "Failed to load holidays");
+      })
+      .finally(() => {
+        if (active) setSettled(requestKey);
+      });
+    return () => {
+      active = false;
+    };
+  }, [requestKey, year]);
+
+  const refresh = useCallback(() => setNonce((n) => n + 1), []);
 
   const availedIds = useMemo(
     () => new Set((myAvails?.avails ?? []).map((a) => a.holidayId)),
@@ -154,7 +162,7 @@ export default function HolidaysPage() {
         toast.success("Holiday created");
       }
       setModalOpen(false);
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to save holiday");
     } finally {
@@ -168,7 +176,7 @@ export default function HolidaysPage() {
       await deleteHoliday(deleting.id);
       toast.success("Holiday deleted");
       setDeleting(null);
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to delete holiday");
     }
@@ -184,7 +192,7 @@ export default function HolidaysPage() {
         await availHoliday(h.id);
         toast.success("Optional holiday availed");
       }
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Action failed");
     } finally {
@@ -249,7 +257,7 @@ export default function HolidaysPage() {
                     try {
                       await updateHolidaySettings({ optionalHolidayAllowance: n });
                       toast.success("Allowance updated");
-                      void load();
+                      refresh();
                     } catch (e) {
                       toast.error(e instanceof Error ? e.message : "Failed");
                     }

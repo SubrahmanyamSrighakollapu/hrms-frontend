@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
 import { Input, Select } from "@/components/ui/Field";
@@ -30,7 +30,6 @@ export function ExpenseClaimsPanel({ canManage }: { canManage: boolean }) {
 
   const [claims, setClaims] = useState<ExpenseClaim[]>([]);
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -40,6 +39,14 @@ export function ExpenseClaimsPanel({ canManage }: { canManage: boolean }) {
   const [selected, setSelected] = useState<ExpenseClaim | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ExpenseClaim | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const [settled, setSettled] = useState<string | null>(null);
+  const effectiveScope = canManage ? scope : "mine";
+  const requestKey = useMemo(
+    () => `${effectiveScope}|${status}|${query}|${page}|${pageSize}|${nonce}`,
+    [effectiveScope, status, query, page, pageSize, nonce],
+  );
+  const loading = settled !== requestKey;
 
   // Debounce the search box so typing does not hammer the API.
   useEffect(() => {
@@ -50,30 +57,35 @@ export function ExpenseClaimsPanel({ canManage }: { canManage: boolean }) {
     return () => window.clearTimeout(handle);
   }, [search]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await listClaims({
-        scope: canManage ? scope : "mine",
-        status: status || undefined,
-        q: query || undefined,
-        page,
-        pageSize,
-      });
-      setClaims(result.claims);
-      setTotal(result.total);
-      setTotalPages(result.totalPages);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load expense claims");
-    } finally {
-      setLoading(false);
-    }
-  }, [canManage, scope, status, query, page, pageSize]);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    listClaims({
+      scope: effectiveScope,
+      status: status || undefined,
+      q: query || undefined,
+      page,
+      pageSize,
+    })
+      .then((result) => {
+        if (!active) return;
+        setClaims(result.claims);
+        setTotal(result.total);
+        setTotalPages(result.totalPages);
+        setError(null);
+      })
+      .catch((cause) => {
+        if (!active) return;
+        setError(cause instanceof Error ? cause.message : "Could not load expense claims");
+      })
+      .finally(() => {
+        if (active) setSettled(requestKey);
+      });
+    return () => {
+      active = false;
+    };
+  }, [requestKey, effectiveScope, status, query, page, pageSize]);
+
+  const refresh = useCallback(() => setNonce((n) => n + 1), []);
 
   useEffect(() => {
     listCategories()
@@ -104,7 +116,7 @@ export function ExpenseClaimsPanel({ canManage }: { canManage: boolean }) {
     setFormOpen(false);
     setEditing(null);
     setSelected((current) => (current && current.id === claim.id ? claim : current));
-    void load();
+    refresh();
   };
 
   const handleUpdated = (claim: ExpenseClaim) => {
@@ -115,7 +127,7 @@ export function ExpenseClaimsPanel({ canManage }: { canManage: boolean }) {
   const handleDeleted = (id: string) => {
     setSelected(null);
     setClaims((list) => list.filter((row) => row.id !== id));
-    void load();
+    refresh();
   };
 
   return (
@@ -256,6 +268,7 @@ export function ExpenseClaimsPanel({ canManage }: { canManage: boolean }) {
       </div>
 
       <ExpenseClaimFormModal
+        key={formOpen ? (editing?.id ?? "new") : "closed"}
         open={formOpen}
         onClose={() => {
           setFormOpen(false);

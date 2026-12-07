@@ -49,7 +49,6 @@ export default function PoliciesPage() {
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [team, setTeam] = useState<TeamAcknowledgments | null>(null);
   const [hasReports, setHasReports] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -63,30 +62,38 @@ export default function PoliciesPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [busyAck, setBusyAck] = useState<string | null>(null);
   const [busyDownload, setBusyDownload] = useState<string | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const [settled, setSettled] = useState<number | null>(null);
+  const loading = settled !== nonce;
 
   const pag = useClientPagination(policies, 10);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [list, teamData] = await Promise.all([
-        listPolicies(),
-        getTeamAcknowledgments().catch(() => null),
-      ]);
-      setPolicies(list);
-      setTeam(teamData);
-      setHasReports(!!teamData && teamData.reports.length > 0);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load policies");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    Promise.all([
+      listPolicies(),
+      getTeamAcknowledgments().catch(() => null),
+    ])
+      .then(([list, teamData]) => {
+        if (!active) return;
+        setPolicies(list);
+        setTeam(teamData);
+        setHasReports(!!teamData && teamData.reports.length > 0);
+        setError(null);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setError(e instanceof Error ? e.message : "Failed to load policies");
+      })
+      .finally(() => {
+        if (active) setSettled(nonce);
+      });
+    return () => {
+      active = false;
+    };
+  }, [nonce]);
+
+  const refresh = useCallback(() => setNonce((n) => n + 1), []);
 
   const tabs = useMemo(
     () => [
@@ -142,7 +149,7 @@ export default function PoliciesPage() {
         toast.success("Policy created");
       }
       setModalOpen(false);
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to save policy");
     } finally {
@@ -156,7 +163,7 @@ export default function PoliciesPage() {
       await deletePolicy(deleting.id);
       toast.success("Policy deleted");
       setDeleting(null);
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to delete policy");
     }
@@ -166,7 +173,7 @@ export default function PoliciesPage() {
     try {
       await publishPolicy(p.id);
       toast.success("Policy published");
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to publish");
     }
@@ -177,7 +184,7 @@ export default function PoliciesPage() {
     try {
       await acknowledgePolicy(p.id);
       toast.success("Acknowledgment recorded");
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to acknowledge");
     } finally {

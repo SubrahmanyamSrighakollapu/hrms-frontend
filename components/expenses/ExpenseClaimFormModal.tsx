@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Icon } from "@/components/ui/Icon";
 import { Field, Input, Select, Textarea } from "@/components/ui/Field";
@@ -50,40 +50,26 @@ function blankLine(categoryId = ""): DraftLine {
 
 export function ExpenseClaimFormModal({ open, onClose, categories, editing, onSaved }: Props) {
   const toast = useToast();
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [currency, setCurrency] = useState("INR");
-  const [lines, setLines] = useState<DraftLine[]>([blankLine()]);
-  const [saving, setSaving] = useState<"draft" | "submit" | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    if (editing) {
-      setTitle(editing.title);
-      setDescription(editing.description ?? "");
-      setCurrency(editing.currency);
-      setLines(
-        editing.items.length > 0
-          ? editing.items.map((item) => {
-              lineSeq += 1;
-              return {
-                key: `line-${lineSeq}`,
-                categoryId: item.categoryId,
-                expenseDate: toDateInput(item.expenseDate),
-                amount: String(item.amount),
-                description: item.description ?? "",
-                paymentMode: item.paymentMode,
-              };
-            })
-          : [blankLine(categories[0]?.id)],
-      );
-    } else {
-      setTitle("");
-      setDescription("");
-      setCurrency("INR");
-      setLines([blankLine(categories[0]?.id)]);
+  const [title, setTitle] = useState(() => editing?.title ?? "");
+  const [description, setDescription] = useState(() => editing?.description ?? "");
+  const [currency, setCurrency] = useState(() => editing?.currency ?? "INR");
+  const [lines, setLines] = useState<DraftLine[]>(() => {
+    if (editing && editing.items.length > 0) {
+      return editing.items.map((item) => {
+        lineSeq += 1;
+        return {
+          key: `line-${lineSeq}`,
+          categoryId: item.categoryId,
+          expenseDate: toDateInput(item.expenseDate),
+          amount: String(item.amount),
+          description: item.description ?? "",
+          paymentMode: item.paymentMode,
+        };
+      });
     }
-  }, [open, editing, categories]);
+    return [blankLine(categories[0]?.id)];
+  });
+  const [saving, setSaving] = useState<"draft" | "submit" | null>(null);
 
   const total = useMemo(
     () => lines.reduce((sum, line) => sum + (Number.parseFloat(line.amount) || 0), 0),

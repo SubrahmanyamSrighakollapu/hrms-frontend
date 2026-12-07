@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Badge } from "@/components/ui/Badge";
 import { Icon } from "@/components/ui/Icon";
@@ -66,9 +66,7 @@ export default function CalendarsPage() {
     HOLIDAY: true,
   });
   const [events, setEvents] = useState<CalendarEvent[]>([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
   // Determine the visible date range for the current view.
   const { start, end, title } = useMemo(() => {
     if (view === "month") {
@@ -103,25 +101,37 @@ export default function CalendarsPage() {
     return { start: first, end: last, title: `Events` };
   }, [cursor, view]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await getCalendarEvents({
-        start: dateKey(start),
-        end: dateKey(end),
-      });
-      setEvents(list);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load calendar");
-    } finally {
-      setLoading(false);
-    }
-  }, [start, end]);
+  const [settled, setSettled] = useState<string | null>(null);
+  const startKey = dateKey(start);
+  const endKey = dateKey(end);
+  const requestKey = useMemo(
+    () => `${startKey}|${endKey}`,
+    [startKey, endKey],
+  );
+  const loading = settled !== requestKey;
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    getCalendarEvents({
+      start: startKey,
+      end: endKey,
+    })
+      .then((list) => {
+        if (!active) return;
+        setEvents(list);
+        setError(null);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setError(e instanceof Error ? e.message : "Failed to load calendar");
+      })
+      .finally(() => {
+        if (active) setSettled(requestKey);
+      });
+    return () => {
+      active = false;
+    };
+  }, [requestKey, startKey, endKey]);
 
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>();

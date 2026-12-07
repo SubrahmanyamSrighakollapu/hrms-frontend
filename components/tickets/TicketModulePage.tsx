@@ -93,7 +93,6 @@ export function TicketModulePage({ moduleId, title, subtitle, client }: ModuleCo
   const [categories, setCategories] = useState<TicketCategory[]>([]);
   const [assignees, setAssignees] = useState<{ id: string; name: string | null; email: string }[]>([]);
   const [stats, setStats] = useState<TicketStats | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [page, setPage] = useState(1);
@@ -102,7 +101,7 @@ export function TicketModulePage({ moduleId, title, subtitle, client }: ModuleCo
   const [totalPages, setTotalPages] = useState(1);
 
   const [selected, setSelected] = useState<Ticket | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
+  const [, setDetailLoading] = useState(false);
   const [commentText, setCommentText] = useState("");
   const [commenting, setCommenting] = useState(false);
   const [updating, setUpdating] = useState(false);
@@ -111,48 +110,64 @@ export function TicketModulePage({ moduleId, title, subtitle, client }: ModuleCo
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<CreateTicketInput>(EMPTY_FORM);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const query: TicketQuery = { scope: canManage ? scope : "mine", page, pageSize };
-      if (statusFilter) query.status = statusFilter;
-      if (priorityFilter) query.priority = priorityFilter;
-      if (categoryFilter) query.categoryId = categoryFilter;
-
-      const [list, cats, s] = await Promise.all([
-        client.listTickets(query),
-        client.listCategories(),
-        client.getStats().catch(() => null),
-      ]);
-      setTickets(list.tickets);
-      setTotal(list.total);
-      setTotalPages(list.totalPages);
-      setCategories(cats);
-      setStats(s);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load tickets");
-    } finally {
-      setLoading(false);
-    }
-  }, [client, scope, statusFilter, priorityFilter, categoryFilter, canManage, page, pageSize]);
+  const [nonce, setNonce] = useState(0);
+  const [settled, setSettled] = useState<string | null>(null);
+  const requestKey = useMemo(
+    () => `${canManage ? scope : "mine"}|${statusFilter}|${priorityFilter}|${categoryFilter}|${page}|${pageSize}|${nonce}`,
+    [canManage, scope, statusFilter, priorityFilter, categoryFilter, page, pageSize, nonce],
+  );
+  const loading = settled !== requestKey;
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    const query: TicketQuery = { scope: canManage ? scope : "mine", page, pageSize };
+    if (statusFilter) query.status = statusFilter;
+    if (priorityFilter) query.priority = priorityFilter;
+    if (categoryFilter) query.categoryId = categoryFilter;
 
-  const loadAssignees = useCallback(async () => {
-    try {
-      const list = await client.listAssignees();
-      setAssignees(list);
-    } catch {
-      /* ignore */
-    }
-  }, [client]);
+    Promise.all([
+      client.listTickets(query),
+      client.listCategories(),
+      client.getStats().catch(() => null),
+    ])
+      .then(([list, cats, s]) => {
+        if (!active) return;
+        setTickets(list.tickets);
+        setTotal(list.total);
+        setTotalPages(list.totalPages);
+        setCategories(cats);
+        setStats(s);
+        setError(null);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setError(e instanceof Error ? e.message : "Failed to load tickets");
+      })
+      .finally(() => {
+        if (active) setSettled(requestKey);
+      });
+    return () => {
+      active = false;
+    };
+  }, [requestKey, client, scope, statusFilter, priorityFilter, categoryFilter, canManage, page, pageSize]);
+
+  const refresh = useCallback(() => setNonce((n) => n + 1), []);
 
   useEffect(() => {
-    if (canManage) void loadAssignees();
-  }, [canManage, loadAssignees]);
+    if (!canManage) return;
+    let active = true;
+    client
+      .listAssignees()
+      .then((list) => {
+        if (active) setAssignees(list);
+      })
+      .catch(() => {
+        /* ignore */
+      });
+    return () => {
+      active = false;
+    };
+  }, [canManage, client]);
 
   const openDetail = async (ticket: Ticket) => {
     setSelected(ticket);
@@ -181,7 +196,7 @@ export function TicketModulePage({ moduleId, title, subtitle, client }: ModuleCo
       await client.createTicket(form);
       toast.success("Ticket created");
       setModalOpen(false);
-      void load();
+      refresh();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to create ticket");
     } finally {

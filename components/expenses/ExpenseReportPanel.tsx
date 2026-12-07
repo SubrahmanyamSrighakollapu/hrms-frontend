@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/ui/Icon";
 import { Badge } from "@/components/ui/Badge";
 import { Input, Select } from "@/components/ui/Field";
@@ -38,13 +38,18 @@ export function ExpenseReportPanel({ canManage }: { canManage: boolean }) {
 
   const [claims, setClaims] = useState<ExpenseClaim[]>([]);
   const [summary, setSummary] = useState<ExpenseReportSummary | null>(null);
-  const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [settled, setSettled] = useState<string | null>(null);
+  const requestKey = useMemo(
+    () => `${from}|${to}|${status}|${categoryId}|${employeeId}|${page}|${pageSize}`,
+    [from, to, status, categoryId, employeeId, page, pageSize],
+  );
+  const loading = settled !== requestKey;
 
   const filters = useCallback(
     () => ({
@@ -57,25 +62,28 @@ export function ExpenseReportPanel({ canManage }: { canManage: boolean }) {
     [from, to, status, categoryId, employeeId],
   );
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await getReport({ ...filters(), page, pageSize });
-      setClaims(result.claims);
-      setSummary(result.summary);
-      setTotal(result.total);
-      setTotalPages(result.totalPages);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load the report");
-    } finally {
-      setLoading(false);
-    }
-  }, [filters, page, pageSize]);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    getReport({ ...filters(), page, pageSize })
+      .then((result) => {
+        if (!active) return;
+        setClaims(result.claims);
+        setSummary(result.summary);
+        setTotal(result.total);
+        setTotalPages(result.totalPages);
+        setError(null);
+      })
+      .catch((cause) => {
+        if (!active) return;
+        setError(cause instanceof Error ? cause.message : "Could not load the report");
+      })
+      .finally(() => {
+        if (active) setSettled(requestKey);
+      });
+    return () => {
+      active = false;
+    };
+  }, [requestKey, filters, page, pageSize]);
 
   useEffect(() => {
     listCategories()
